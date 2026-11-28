@@ -226,9 +226,8 @@ type googleErr string
 func (e googleErr) Error() string { return string(e) }
 
 func (s *Server) logout(w http.ResponseWriter, r *http.Request, _ page) {
-	nonce, _, _, ok := s.parseSession(r)
-	if ok {
-		s.sessions.revoke(nonce)
+	if nonce, payload, _, ok := s.parseSession(r); ok {
+		s.revokeSession(nonce, sessionExpiry(payload))
 	}
 	s.clearSession(w)
 	http.Redirect(w, r, "/login", http.StatusSeeOther)
@@ -254,9 +253,8 @@ func (s *Server) deleteAccount(w http.ResponseWriter, r *http.Request, p page) {
 		s.redirect(w, r, "/admin/account", "bad", msgOf(err))
 		return
 	}
-	nonce, _, _, ok := s.parseSession(r)
-	if ok {
-		s.sessions.revoke(nonce)
+	if nonce, payload, _, ok := s.parseSession(r); ok {
+		s.revokeSession(nonce, sessionExpiry(payload))
 	}
 	s.clearSession(w)
 	http.Redirect(w, r, "/login", http.StatusSeeOther)

@@ -60,3 +60,36 @@ func TestExportOmitsSecretsUnlessSealed(t *testing.T) {
 		t.Fatal("seal")
 	}
 }
+
+func TestSealedExportUsesARandomSaltAndOldFilesStillOpen(t *testing.T) {
+	dir := t.TempDir()
+	db, err := store.Open(filepath.Join(dir, "g.db"), "", filepath.Join(dir, "k"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.SaveTarget(store.Target{Name: "ops", URL: "https://bot.example.com/hook", AuthMode: "bearer"}, "hidden", false); err != nil {
+		t.Fatal(err)
+	}
+	a, _ := Export(db, "correct horse")
+	b, _ := Export(db, "correct horse")
+	if !strings.Contains(string(a), "salt: ") || string(a) == string(b) {
+		t.Fatalf("expected a per-file salt:\n%s", a)
+	}
+	if _, err := Import(db, a, "wrong horse"); err == nil {
+		t.Fatal("wrong passphrase opened the file")
+	}
+	if _, err := Import(db, a, "correct horse"); err != nil {
+		t.Fatal(err)
+	}
+	// A file from before per-file salts: sealed with the fixed salt, no salt field.
+	old, _ := secrets.FromString("correct horse")
+	legacy := "version: 1\ntargets:\n  - name: ops\n    url: https://bot.example.com/hook\n    secret: " + old.Seal("from-old-file") + "\n"
+	if _, err := Import(db, []byte(legacy), "correct horse"); err != nil {
+		t.Fatal(err)
+	}
+	tg, _, _ := db.TargetByName("ops", true)
+	if tg.Secret() != "from-old-file" {
+		t.Fatal("legacy file did not open")
+	}
+}

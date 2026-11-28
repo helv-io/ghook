@@ -3,10 +3,12 @@
 services:
   ghook:
     container_name: ghook
-    image: ghcr.io/helv-io/ghook:latest
-    restart: always
+    # Pin a release (vX.Y.Z) and bump it on purpose.
+    image: ghcr.io/helv-io/ghook:v0.4.0
+    restart: unless-stopped
+    # Loopback only. Put a TLS reverse proxy in front for the public URL.
     ports:
-      - 8080:8080
+      - 127.0.0.1:8080:8080
     environment:
       - PUBLIC_URL=https://ghook.example.com
       - GOOGLE_CLIENT_FILE=/run/secrets/google-client.json
@@ -14,17 +16,33 @@ services:
       - PUBSUB_TOPIC=gmail-inbox
       - PUBSUB_SUBSCRIPTION=ghook-pull
       # - METRICS_TOKEN=change-me
+      # Internal webhook hosts, if any: names, IPs, CIDR ranges.
+      # - GHOOK_ALLOWED_TARGETS=grok.lan,10.42.0.0/16
     volumes:
       - ./data:/data
       - ./google-client.json:/run/secrets/google-client.json:ro
       - ./pubsub-sa.json:/run/secrets/pubsub-sa.json:ro
+    # ghook starts as root only to give /data to PUID:PGID (default 1000), then
+    # drops to that user before it serves. These three capabilities are all it needs.
+    # With `user: "1000:1000"` and a /data that user owns, drop cap_add entirely.
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - SETUID
+      - SETGID
+    security_opt:
+      - no-new-privileges:true
     healthcheck:
       test: ["CMD", "/ghook", "healthcheck"]
       interval: 30s
       timeout: 5s
       retries: 3
-    # Behind Traefik, a single host rule is enough. The app serves /login,
-    # /privacy, /terms, /healthz and the Google callback itself.
+    # Behind Traefik, a single host rule is enough. Drop `ports:` then. The app
+    # serves /login, /privacy, /terms, /healthz and the Google callback itself.
     # labels:
     #   - traefik.enable=true
     #   - traefik.http.routers.ghook.rule=Host(`ghook.example.com`)

@@ -36,13 +36,19 @@ const (
 	sessionTTL = 12 * time.Hour
 )
 
-// PushVerifier checks a Pub/Sub push bearer token. Tests replace it.
-type PushVerifier func(ctx *http.Request, raw, audience string) (email string, err error)
+// PushCaller is who signed a Pub/Sub push request.
+type PushCaller struct {
+	Email         string
+	EmailVerified bool
+}
+
+// PushVerifier checks a Pub/Sub push bearer token, signature and audience. Tests replace it.
+type PushVerifier func(r *http.Request, raw, audience string) (PushCaller, error)
 
 // Server is the HTTP front of one runtime.
 type Server struct {
 	RT     *runtime.App
-	Verify func(r *http.Request, raw, audience string) (email string, err error)
+	Verify PushVerifier
 
 	tpl       map[string]*template.Template
 	sessions  sessionStore
@@ -58,6 +64,7 @@ type sessionStore struct {
 	mu      sync.Mutex
 	info    map[string]sessionInfo
 	revoked map[string]time.Time
+	load    sync.Once
 }
 
 type sessionInfo struct {
@@ -377,7 +384,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /admin/account/keys", s.guard(s.keyCreate))
 	mux.HandleFunc("POST /admin/account/keys/revoke", s.guard(s.keyRevoke))
 	s.mountAPI(mux)
-	return secureHeaders(mux)
+	return secureHeaders(mux, s.secure())
 }
 
 func (s *Server) legal(name, title string) http.HandlerFunc {
@@ -386,9 +393,15 @@ func (s *Server) legal(name, title string) http.HandlerFunc {
 	}
 }
 
-func secureHeaders(next http.Handler) http.Handler {
+// secureHeaders sets browser hardening headers. HSTS is sent only when the
+// public URL is https, so a plain-http local trial is not pinned.
+func secureHeaders(next http.Handler, https bool) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("X-Frame-Options", "DENY")
+		if https {
+			w.Header().Set("Strict-Transport-Security", "max-age=31536000")
+		}
 		w.Header().Set("Referrer-Policy", "same-origin")
 		w.Header().Set("Content-Security-Policy", "default-src 'self'; style-src 'self'; img-src 'self' data:; script-src 'self'; frame-ancestors 'none'")
 		next.ServeHTTP(w, r)
@@ -599,7 +612,7 @@ func (s *Server) parseSession(r *http.Request) (nonce string, payload string, cl
 	if err != nil || json.Unmarshal(raw, &cl) != nil || cl.Sub == "" {
 		return "", "", cl, false
 	}
-	if s.sessions.isRevoked(parts[1]) {
+	if s.sessionRevoked(parts[1]) {
 		return "", "", cl, false
 	}
 	return parts[1], payload, cl, true
@@ -647,6 +660,54 @@ func (ss *sessionStore) revoke(nonce string) {
 	}
 	ss.revoked[nonce] = time.Now().Add(sessionTTL)
 	delete(ss.info, nonce)
+}
+
+// revokeSession signs a session out here and in the database, so the
+// revocation survives a restart. exp is when the cookie would have expired.
+func (s *Server) revokeSession(nonce string, exp time.Time) {
+	s.sessions.revoke(nonce)
+	if s.RT != nil && s.RT.DB != nil {
+		if exp.IsZero() {
+			exp = time.Now().Add(sessionTTL)
+		}
+		if err := s.RT.DB.RevokeSession(nonce, exp.Unix()); err != nil {
+			log.Printf("session revoke: %v", err)
+		}
+	}
+}
+
+// sessionRevoked reads memory only. Stored revocations are loaded once, so a
+// request never queries SQLite here (one connection, and callers may hold Rows).
+func (s *Server) sessionRevoked(nonce string) bool {
+	s.sessions.load.Do(func() {
+		if s.RT == nil || s.RT.DB == nil {
+			return
+		}
+		list, err := s.RT.DB.RevokedSessions(time.Now().Unix())
+		if err != nil {
+			log.Printf("session revocations: %v", err)
+			return
+		}
+		s.sessions.mu.Lock()
+		defer s.sessions.mu.Unlock()
+		if s.sessions.revoked == nil {
+			s.sessions.revoked = map[string]time.Time{}
+		}
+		for nonce, exp := range list {
+			s.sessions.revoked[nonce] = time.Unix(exp, 0)
+		}
+	})
+	return s.sessions.isRevoked(nonce)
+}
+
+// sessionExpiry reads the expiry from a session payload ("exp.nonce.claims").
+func sessionExpiry(payload string) time.Time {
+	head, _, _ := strings.Cut(payload, ".")
+	n, err := strconv.ParseInt(head, 10, 64)
+	if err != nil {
+		return time.Time{}
+	}
+	return time.Unix(n, 0)
 }
 
 func (ss *sessionStore) isRevoked(nonce string) bool {

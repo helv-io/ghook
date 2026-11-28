@@ -28,7 +28,9 @@ type App struct {
 	DB     *store.DB
 	Engine *engine.Engine
 	Worker *deliver.Worker
-	Feed   *feed.Feed
+	// Allow is the internal-target allowlist shared by save checks and delivery.
+	Allow deliver.Allow
+	Feed  *feed.Feed
 
 	mu     sync.Mutex
 	tokSrc oauth2.TokenSource
@@ -40,7 +42,12 @@ func New(cfg *config.Config, db *store.DB) *App {
 	f := feed.New()
 	a := &App{Cfg: cfg, DB: db, Feed: f}
 	a.Engine = &engine.Engine{DB: db, Feed: f, Clients: a.Client, MaxDeliveries: cfg.MaxDeliveries}
-	a.Worker = &deliver.Worker{DB: db, Feed: f, Bodies: a.plain}
+	allow, bad := deliver.ParseAllow(cfg.AllowedTargets)
+	for _, b := range bad {
+		log.Printf("GHOOK_ALLOWED_TARGETS: ignoring %q (use a host name, an IP or a CIDR range)", b)
+	}
+	a.Allow = allow
+	a.Worker = &deliver.Worker{DB: db, Feed: f, Bodies: a.plain, Allow: allow}
 	return a
 }
 

@@ -3,6 +3,7 @@ package web
 import (
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -501,7 +502,7 @@ func (s *Server) importYAML(w http.ResponseWriter, r *http.Request, p page) {
 			raw = string(b)
 		}
 	}
-	msg, err := bundle.Import(s.db(r), []byte(raw), r.FormValue("passphrase"))
+	msg, err := bundle.ImportChecked(s.db(r), []byte(raw), r.FormValue("passphrase"), s.checkTarget)
 	if err != nil {
 		s.redirect(w, r, "/admin/settings", "bad", safeErr(err))
 		return
@@ -593,9 +594,16 @@ func (s *Server) push(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "bad request", http.StatusBadRequest)
 		return
 	}
+	// Fail closed: without a known signer, no push is accepted.
+	want := strings.ToLower(strings.TrimSpace(s.RT.Cfg.PushEmail))
 	aud := s.RT.Cfg.PushEndpoint()
+	if want == "" || aud == "" {
+		http.Error(w, "push is not configured", http.StatusServiceUnavailable)
+		return
+	}
 	token := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
-	if _, err := s.checkPush(r, strings.TrimSpace(token), aud); err != nil {
+	caller, err := s.checkPush(r, strings.TrimSpace(token), aud)
+	if err != nil || !caller.EmailVerified || strings.ToLower(strings.TrimSpace(caller.Email)) != want {
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
@@ -614,16 +622,20 @@ func (s *Server) push(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-func (s *Server) checkPush(r *http.Request, raw, aud string) (string, error) {
+func (s *Server) checkPush(r *http.Request, raw, aud string) (PushCaller, error) {
+	if raw == "" || aud == "" {
+		return PushCaller{}, errors.New("missing token or audience")
+	}
 	if s.Verify != nil {
 		return s.Verify(r, raw, aud)
 	}
 	payload, err := idtoken.Validate(r.Context(), raw, aud)
 	if err != nil {
-		return "", err
+		return PushCaller{}, err
 	}
 	email, _ := payload.Claims["email"].(string)
-	return email, nil
+	verified, _ := payload.Claims["email_verified"].(bool)
+	return PushCaller{Email: email, EmailVerified: verified}, nil
 }
 
 func atoi(s string) int {

@@ -1271,7 +1271,7 @@ func (s *Server) apiImport(w http.ResponseWriter, r *http.Request, c apiCall) {
 		apiFail(w, errBad("Send a YAML or JSON bundle as the body.", ""))
 		return
 	}
-	msg, err := bundle.Import(c.db, raw, r.Header.Get("X-Ghook-Passphrase"))
+	msg, err := bundle.ImportChecked(c.db, raw, r.Header.Get("X-Ghook-Passphrase"), s.checkTarget)
 	if err != nil {
 		apiFail(w, errBad(safeErr(err), ""))
 		return

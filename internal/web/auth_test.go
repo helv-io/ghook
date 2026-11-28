@@ -28,6 +28,7 @@ func testServer(t *testing.T) (*Server, *store.DB) {
 	cfg := &config.Config{
 		PublicURL: "https://ghook.example.com", Listen: ":8080", DBPath: filepath.Join(dir, "ghook.db"),
 		MaxTargets: 25, MaxRoutes: 50, MaxDeliveries: 1000, MetricsToken: "metrics-secret",
+		PushEmail:    "push@project.iam.gserviceaccount.com",
 		GoogleClient: `{"web":{"client_id":"test.apps.googleusercontent.com","client_secret":"s"}}`,
 	}
 	rt := runtime.New(cfg, db)
@@ -210,8 +211,8 @@ func TestMetricsRequiresTokenAndHidesEmails(t *testing.T) {
 
 func TestPushRejectsBadToken(t *testing.T) {
 	srv, _ := testServer(t)
-	srv.Verify = func(*http.Request, string, string) (string, error) {
-		return "", errString("no")
+	srv.Verify = func(*http.Request, string, string) (PushCaller, error) {
+		return PushCaller{}, errString("no")
 	}
 	req := httptest.NewRequest(http.MethodPost, "/hooks/pubsub", strings.NewReader(`{"message":{"data":"eyJlbWFpbEFkZHJlc3MiOiJhZGFAZXhhbXBsZS5jb20iLCJoaXN0b3J5SWQiOjF9"}}`))
 	rec := httptest.NewRecorder()

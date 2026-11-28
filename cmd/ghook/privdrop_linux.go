@@ -4,6 +4,7 @@ package main
 
 import (
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"syscall"
@@ -25,12 +26,34 @@ func prepareData(cfg *config.Config) error {
 	return drop(cfg.PUID, cfg.PGID)
 }
 
+// chownR gives the data directory to uid:gid. Entries that already belong to
+// it are left alone, so a container with only CHOWN, SETUID and SETGID
+// capabilities starts cleanly on an existing volume. Symlinks are not followed.
 func chownR(root string, uid, gid int) error {
-	return filepath.Walk(root, func(path string, info os.FileInfo, err error) error {
+	return filepath.WalkDir(root, func(path string, _ fs.DirEntry, werr error) error {
+		info, err := os.Lstat(path)
 		if err != nil {
-			return err
+			if path == root {
+				return err
+			}
+			return nil
 		}
-		return os.Chown(path, uid, gid)
+		owned := false
+		if st, ok := info.Sys().(*syscall.Stat_t); ok {
+			owned = int(st.Uid) == uid && int(st.Gid) == gid
+		}
+		if werr != nil {
+			// A directory root cannot list (no DAC override) is fine when the
+			// dropped user owns it.
+			if owned {
+				return nil
+			}
+			return werr
+		}
+		if owned {
+			return nil
+		}
+		return os.Lchown(path, uid, gid)
 	})
 }
 

@@ -84,6 +84,10 @@ func keysRotateKEK(args []string) int {
 		fmt.Fprintln(os.Stderr, "keys rotate-kek: no key file")
 		return 2
 	}
+	if err := prepareData(cfg); err != nil {
+		log.Print(err)
+		return 1
+	}
 	db, err := store.Open(cfg.DBPath, "", cfg.KeyFile)
 	if err != nil {
 		log.Print(err)

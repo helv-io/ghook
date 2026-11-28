@@ -66,7 +66,8 @@ func usage() {
 Environment: PUBLIC_URL, LISTEN_ADDR, DB_PATH, GOOGLE_CLIENT_FILE or GOOGLE_CLIENT_JSON,
 PUBSUB_PROJECT, PUBSUB_TOPIC (default gmail-inbox), PUBSUB_SUBSCRIPTION (default ghook-pull),
 PUBSUB_SA_FILE or PUBSUB_SA_JSON, SECRETS_KEY, METRICS_TOKEN, MAX_TARGETS, MAX_ROUTES,
-MAX_DELIVERIES_PER_DAY, COMPACT_AT (default 03:15, or off), PUID, PGID.
+MAX_DELIVERIES_PER_DAY, COMPACT_AT (default 03:15, or off), PUID, PGID,
+PUBSUB_PUSH_EMAIL, GHOOK_ALLOWED_TARGETS.
 `)
 }
 
@@ -132,9 +133,11 @@ func healthcheck() int {
 	return 0
 }
 
+// openDB is for CLI commands. Run through docker exec they start as root, so
+// they drop to PUID:PGID first and never leave root-owned files in /data.
 func openDB() (*store.DB, error) {
 	cfg := config.Load()
-	if err := os.MkdirAll(filepath.Dir(cfg.DBPath), 0o750); err != nil {
+	if err := prepareData(cfg); err != nil {
 		return nil, err
 	}
 	return store.Open(cfg.DBPath, cfg.SecretsKey, cfg.KeyFile)

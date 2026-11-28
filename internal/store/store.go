@@ -36,11 +36,20 @@ type DB struct {
 }
 
 // Open opens (and creates) the database at path and applies the schema.
+// A passphrase SECRETS_KEY is stretched with a per-install salt kept in
+// secrets.salt next to the key file; an install from before that file is re-keyed once.
 func Open(path, secretsKey, keyFile string) (*DB, error) {
+	if secrets.IsPassphrase(secretsKey) {
+		return openPassphrase(path, secretsKey, saltPath(path, keyFile))
+	}
 	box, src, err := secrets.LoadOrCreate(secretsKey, keyFile)
 	if err != nil {
 		return nil, err
 	}
+	return openWith(path, box, src)
+}
+
+func openWith(path string, box *secrets.Box, src string) (*DB, error) {
 	// Pragmas go in the DSN so a reopened connection gets them too. A WAL over
 	// 64 MiB is cut back after each checkpoint instead of keeping its high-water size.
 	dsn := path
@@ -1578,6 +1587,9 @@ func (d *DB) Purge(before int64) (int, error) {
 		audArgs = append(audArgs, d.uid)
 	}
 	_, _ = d.SQL.Exec(aud, audArgs...)
+	if d.all {
+		_, _ = d.PurgeRevokedSessions(now())
+	}
 	n += int64(d.purgeBodies(before))
 	return int(n + m), nil
 }

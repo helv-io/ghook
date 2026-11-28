@@ -19,8 +19,10 @@ LABEL org.opencontainers.image.title="ghook" \
       org.opencontainers.image.licenses="MIT"
 COPY --from=build /out/ghook /ghook
 COPY --from=build --chown=1000:1000 /out/data /data
-# Start as root so a fresh volume can be chowned to PUID:PGID, then ghook drops privileges
-# before it serves. A container started with user: skips both steps.
+# Start as root only so a fresh volume can be given to PUID:PGID (default 1000). ghook
+# drops to that user before it opens the database or the port, and CLI commands run
+# through docker exec drop the same way. Needs only CHOWN, SETUID and SETGID, so
+# cap_drop: ALL plus those three works. A container started with user: skips both steps.
 ENV DB_PATH=/data/ghook.db LISTEN_ADDR=:8080
 VOLUME /data
 EXPOSE 8080

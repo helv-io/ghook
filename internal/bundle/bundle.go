@@ -4,6 +4,7 @@
 package bundle
 
 import (
+	"encoding/base64"
 	"fmt"
 	"strings"
 
@@ -15,7 +16,10 @@ import (
 
 // File is the on-disk document.
 type File struct {
-	Version int      `yaml:"version"`
+	Version int `yaml:"version"`
+	// Salt is the base64 scrypt salt for a passphrase-sealed file. Files
+	// without it were sealed with the legacy fixed salt and still open.
+	Salt    string   `yaml:"salt,omitempty"`
 	Targets []Target `yaml:"targets"`
 	Routes  []Route  `yaml:"routes"`
 }
@@ -51,18 +55,25 @@ type Route struct {
 // Without one, secrets are left out.
 func Export(db *store.DB, passphrase string) ([]byte, error) {
 	var box *secrets.Box
+	f := File{Version: 1}
 	if strings.TrimSpace(passphrase) != "" {
-		b, err := secrets.FromString(passphrase)
+		salt, err := secrets.NewSalt()
+		if err != nil {
+			return nil, err
+		}
+		b, err := secrets.FromPassphrase(passphrase, salt)
 		if err != nil {
 			return nil, err
 		}
 		box = b
+		if secrets.IsPassphrase(passphrase) {
+			f.Salt = base64.RawStdEncoding.EncodeToString(salt)
+		}
 	}
 	targets, err := db.Targets()
 	if err != nil {
 		return nil, err
 	}
-	f := File{Version: 1}
 	for _, t := range targets {
 		item := Target{
 			Name: t.Name, URL: t.URL, AuthMode: t.AuthMode, AuthHeader: t.AuthHeader,
@@ -94,17 +105,40 @@ func Export(db *store.DB, passphrase string) ([]byte, error) {
 // Import creates or updates targets and routes by name. An empty secret does
 // not clear a stored one. Sealed secrets need the passphrase.
 func Import(db *store.DB, raw []byte, passphrase string) (string, error) {
+	return ImportChecked(db, raw, passphrase, nil)
+}
+
+// ImportChecked is Import with a check run on every target before anything is written.
+func ImportChecked(db *store.DB, raw []byte, passphrase string, check func(store.Target) error) (string, error) {
 	var f File
 	if err := yaml.Unmarshal(raw, &f); err != nil {
 		return "", err
 	}
 	var box *secrets.Box
 	if strings.TrimSpace(passphrase) != "" {
-		b, err := secrets.FromString(passphrase)
+		var salt []byte
+		if f.Salt != "" {
+			b, err := base64.RawStdEncoding.DecodeString(f.Salt)
+			if err != nil {
+				return "", fmt.Errorf("the file has a damaged salt")
+			}
+			salt = b
+		}
+		b, err := secrets.FromPassphrase(passphrase, salt)
 		if err != nil {
 			return "", err
 		}
 		box = b
+	}
+	for _, t := range f.Targets {
+		if strings.TrimSpace(t.Name) == "" || strings.TrimSpace(t.URL) == "" {
+			return "", fmt.Errorf("every target needs a name and a url")
+		}
+		if check != nil {
+			if err := check(store.Target{Name: t.Name, URL: t.URL, Template: t.Template}); err != nil {
+				return "", fmt.Errorf("target %s: %w", t.Name, err)
+			}
+		}
 	}
 	nT, nR := 0, 0
 	for _, t := range f.Targets {

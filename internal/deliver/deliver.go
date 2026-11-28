@@ -15,7 +15,6 @@ import (
 	"net/http"
 	"strings"
 	"sync"
-	"text/template"
 	"time"
 
 	"github.com/helv-io/ghook/internal/feed"
@@ -55,13 +54,18 @@ type Payload struct {
 
 // Worker drains the outbox.
 type Worker struct {
-	DB      *store.DB
-	HTTP    Doer
-	Bodies  BodyFunc
-	Feed    *feed.Feed
-	Now     func() time.Time
-	Locate  func() *time.Location
-	limiter limiter
+	DB     *store.DB
+	HTTP   Doer
+	Bodies BodyFunc
+	Feed   *feed.Feed
+	Now    func() time.Time
+	Locate func() *time.Location
+	// Allow lists internal hosts targets may reach (GHOOK_ALLOWED_TARGETS).
+	// Everything private, loopback or link-local is refused otherwise.
+	Allow      Allow
+	limiter    limiter
+	clientOnce sync.Once
+	client     Doer
 }
 
 func (w *Worker) now() time.Time {
@@ -274,15 +278,8 @@ func (w *Worker) build(ctx context.Context, d store.Delivery, t store.Target) (b
 		p.Body, p.BodyText = plain, plain
 	}
 	if strings.TrimSpace(t.Template) != "" {
-		tpl, err := template.New("payload").Option("missingkey=error").Parse(t.Template)
-		if err != nil {
-			return nil, plain, fmt.Errorf("payload template: %w", err)
-		}
-		var buf bytes.Buffer
-		if err := tpl.Execute(&buf, p); err != nil {
-			return nil, plain, fmt.Errorf("payload template: %w", err)
-		}
-		return buf.Bytes(), plain, nil
+		out, err := renderTemplate(t.Template, p)
+		return out, plain, err
 	}
 	raw, err := encodeJSON(p)
 	return raw, plain, err
@@ -328,9 +325,11 @@ func (w *Worker) post(ctx context.Context, t store.Target, deliveryID string, bo
 	}
 	client := w.HTTP
 	if client == nil {
-		client = &http.Client{Timeout: 20 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error {
-			return http.ErrUseLastResponse
-		}}
+		if req.URL.Scheme != "https" && !w.Allow.Host(req.URL.Hostname()) {
+			return 0, "", logRequest(req, body, t.Secret(), plain, w.retain()), fmt.Errorf("webhook URL must use https")
+		}
+		w.clientOnce.Do(func() { w.client = NewClient(w.Allow) })
+		client = w.client
 	}
 	res, err := client.Do(req)
 	reqLog := logRequest(req, body, t.Secret(), plain, w.retain())

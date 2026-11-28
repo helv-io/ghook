@@ -17,6 +17,17 @@ services:
       - PUBSUB_SA_FILE=/run/secrets/pubsub-sa.json
       - PUBSUB_TOPIC=gmail-inbox
       - PUBSUB_SUBSCRIPTION=ghook-pull
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - SETUID
+      - SETGID
+    security_opt:
+      - no-new-privileges:true
     volumes:
       - ghook-data:/data
       - ${GOOGLE_CLIENT_FILE:-./google-client.json}:/run/secrets/google-client.json:ro

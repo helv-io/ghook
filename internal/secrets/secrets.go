@@ -92,20 +92,61 @@ func Ephemeral() *Box {
 	return b
 }
 
-// KeyFromString turns SECRETS_KEY into a key. Base64 of exactly 32 bytes is used
-// as is. Anything else is a passphrase stretched with scrypt.
+// legacySalt is the fixed scrypt salt used before per-install salts. It is
+// only read to open data written by those versions.
+var legacySalt = []byte("ghook/secrets/v1")
+
+// KeyFromString turns SECRETS_KEY into a key with the legacy fixed salt. Base64
+// of exactly 32 bytes is used as is. Anything else is a passphrase stretched with scrypt.
 func KeyFromString(s string) []byte {
+	return KeyFromPassphrase(s, nil)
+}
+
+// rawKey returns the key when s is base64 of exactly 32 bytes.
+func rawKey(s string) ([]byte, bool) {
 	s = strings.TrimSpace(s)
 	for _, enc := range []*base64.Encoding{base64.StdEncoding, base64.RawStdEncoding, base64.URLEncoding, base64.RawURLEncoding} {
 		if b, err := enc.DecodeString(s); err == nil && len(b) == 32 {
-			return b
+			return b, true
 		}
 	}
-	k, err := scrypt.Key([]byte(s), []byte("ghook/secrets/v1"), 1<<15, 8, 1, 32)
+	return nil, false
+}
+
+// IsPassphrase reports whether s is stretched with scrypt rather than used as a raw key.
+func IsPassphrase(s string) bool {
+	if strings.TrimSpace(s) == "" {
+		return false
+	}
+	_, raw := rawKey(s)
+	return !raw
+}
+
+// KeyFromPassphrase is KeyFromString with a salt. A nil salt means the legacy fixed salt.
+func KeyFromPassphrase(s string, salt []byte) []byte {
+	if b, ok := rawKey(s); ok {
+		return b
+	}
+	if len(salt) == 0 {
+		salt = legacySalt
+	}
+	k, err := scrypt.Key([]byte(strings.TrimSpace(s)), salt, 1<<15, 8, 1, 32)
 	if err != nil {
 		panic(err)
 	}
 	return k
+}
+
+// FromPassphrase builds the Box for a passphrase and salt. A nil salt means the legacy fixed salt.
+func FromPassphrase(s string, salt []byte) (*Box, error) {
+	return New(KeyFromPassphrase(s, salt))
+}
+
+// NewSalt returns 16 random bytes for KeyFromPassphrase.
+func NewSalt() ([]byte, error) {
+	b := make([]byte, 16)
+	_, err := rand.Read(b)
+	return b, err
 }
 
 // LoadOrCreate returns the Box for envKey when set, else for the key file, which

@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/helv-io/ghook/internal/deliver"
 	"github.com/helv-io/ghook/internal/engine"
 	"github.com/helv-io/ghook/internal/gmailx"
 	"github.com/helv-io/ghook/internal/match"
@@ -446,8 +447,8 @@ func (s *Server) opSaveTarget(db *store.DB, actor string, t store.Target, secret
 		}
 		return t, errBad("A target needs a name and a webhook URL.", field)
 	}
-	if !strings.HasPrefix(t.URL, "https://") && !strings.HasPrefix(t.URL, "http://") {
-		return t, errBad("The URL must be http or https.", "url")
+	if err := s.checkTarget(t); err != nil {
+		return t, err
 	}
 	if t.ID != 0 {
 		if _, err := s.opTarget(db, t.ID); err != nil {
@@ -462,6 +463,22 @@ func (s *Server) opSaveTarget(db *store.DB, actor string, t store.Target, secret
 	}
 	_ = db.Audit(actor, "target.save", saved.Name)
 	return saved, nil
+}
+
+// checkTarget refuses a webhook URL ghook must not call and a payload template
+// that cannot produce JSON. Delivery enforces the address rule again at dial time.
+func (s *Server) checkTarget(t store.Target) error {
+	var allow deliver.Allow
+	if s.RT != nil {
+		allow = s.RT.Allow
+	}
+	if err := deliver.CheckURL(context.Background(), t.URL, allow); err != nil {
+		return errBad(err.Error(), "url")
+	}
+	if err := deliver.CheckTemplate(t.Template); err != nil {
+		return errBad("The payload template must produce valid JSON. Use {{json .Field}} for whole values.", "template")
+	}
+	return nil
 }
 
 func (s *Server) opDeleteTarget(db *store.DB, actor string, id int64) error {
