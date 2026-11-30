@@ -4,6 +4,8 @@ package config
 
 import (
 	"encoding/json"
+	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -11,7 +13,7 @@ import (
 )
 
 // Version is the release stamped into the UI and the User-Agent.
-const Version = "0.4.0"
+const Version = "0.4.1"
 
 // Config holds boot configuration.
 type Config struct {
@@ -57,14 +59,20 @@ func intEnv(k string, def int) int {
 	return n
 }
 
-func fileOrEnv(fileKey, rawKey string) string {
+// fileOrEnv reads fileKey if it is set, otherwise the rawKey env value.
+// If a file path is set and the file cannot be read, it logs the path and
+// error (never the file contents) and returns that error. A missing path is
+// not an error: the raw env value, which may be empty, is used instead.
+func fileOrEnv(fileKey, rawKey string) (string, error) {
 	if p := strings.TrimSpace(os.Getenv(fileKey)); p != "" {
 		b, err := os.ReadFile(p)
-		if err == nil {
-			return string(b)
+		if err != nil {
+			log.Printf("ghook: %s=%s: %v", fileKey, p, err)
+			return "", fmt.Errorf("%s: %w", fileKey, err)
 		}
+		return string(b), nil
 	}
-	return strings.TrimSpace(os.Getenv(rawKey))
+	return strings.TrimSpace(os.Getenv(rawKey)), nil
 }
 
 // GoogleRedirect is the OAuth callback registered on the Google client.
@@ -87,18 +95,19 @@ func (c *Config) PubSubReady() bool {
 	return c.PubSubProject != "" && c.PubSubTopic != "" && c.PubSubSub != "" && c.PubSubSA != ""
 }
 
-// Load reads the environment.
+// Load reads environment variables and PUID/PGID, but not secret files.
+// Call LoadFiles after dropping privileges so 0600 files owned by PUID
+// are readable without DAC_OVERRIDE. A container that starts as PUID
+// (user: in compose) can call LoadFiles immediately.
 func Load() *Config {
 	c := &Config{
 		PublicURL:      strings.TrimRight(env("PUBLIC_URL", "http://localhost:8080"), "/"),
 		Listen:         env("LISTEN_ADDR", ":8080"),
 		DBPath:         env("DB_PATH", "/data/ghook.db"),
 		SecretsKey:     strings.TrimSpace(os.Getenv("SECRETS_KEY")),
-		GoogleClient:   fileOrEnv("GOOGLE_CLIENT_FILE", "GOOGLE_CLIENT_JSON"),
 		PubSubProject:  strings.TrimSpace(os.Getenv("PUBSUB_PROJECT")),
 		PubSubTopic:    env("PUBSUB_TOPIC", "gmail-inbox"),
 		PubSubSub:      env("PUBSUB_SUBSCRIPTION", "ghook-pull"),
-		PubSubSA:       fileOrEnv("PUBSUB_SA_FILE", "PUBSUB_SA_JSON"),
 		PushEmail:      strings.TrimSpace(os.Getenv("PUBSUB_PUSH_EMAIL")),
 		MetricsToken:   strings.TrimSpace(os.Getenv("METRICS_TOKEN")),
 		AllowedTargets: strings.TrimSpace(os.Getenv("GHOOK_ALLOWED_TARGETS")),
@@ -126,13 +135,31 @@ func Load() *Config {
 		c.MaxDeliveries = 1000
 	}
 	c.KeyFile = filepath.Join(filepath.Dir(c.DBPath), "secrets.key")
+	return c
+}
+
+// LoadFiles reads GOOGLE_CLIENT_FILE/JSON and PUBSUB_SA_FILE/JSON, then
+// fills PubSubProject and PushEmail from the service account when unset.
+// It must run after privileges have been dropped to PUID:PGID. If a *FILE
+// path is set and cannot be read, it returns an error.
+func (c *Config) LoadFiles() error {
+	google, err := fileOrEnv("GOOGLE_CLIENT_FILE", "GOOGLE_CLIENT_JSON")
+	if err != nil {
+		return err
+	}
+	c.GoogleClient = google
+	sa, err := fileOrEnv("PUBSUB_SA_FILE", "PUBSUB_SA_JSON")
+	if err != nil {
+		return err
+	}
+	c.PubSubSA = sa
 	if c.PubSubProject == "" {
 		c.PubSubProject, _ = fromSA(c.PubSubSA)
 	}
 	if c.PushEmail == "" {
 		_, c.PushEmail = fromSA(c.PubSubSA)
 	}
-	return c
+	return nil
 }
 
 // fromSA reads the project id and client email of a service account JSON.

@@ -76,6 +76,9 @@ func serve() error {
 	if err := prepareData(cfg); err != nil {
 		return err
 	}
+	if err := cfg.LoadFiles(); err != nil {
+		return err
+	}
 	if err := os.MkdirAll(filepath.Dir(cfg.DBPath), 0o750); err != nil {
 		return err
 	}
