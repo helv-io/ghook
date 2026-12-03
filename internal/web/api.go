@@ -328,6 +328,8 @@ type targetView struct {
 	DigestAt      string `json:"digest_at,omitempty"`
 	RatePerMin    int    `json:"rate_per_minute"`
 	PayloadPubKey string `json:"payload_pubkey,omitempty"`
+	// PayloadKeyWarning is set when payload_pubkey is a legacy X25519 age key.
+	PayloadKeyWarning string `json:"payload_pubkey_warning,omitempty"`
 }
 
 func viewTarget(t store.Target) targetView {
@@ -335,6 +337,7 @@ func viewTarget(t store.Target) targetView {
 		ID: t.ID, Name: t.Name, URL: t.URL, AuthMode: t.AuthMode, AuthHeader: t.AuthHeader, HasSecret: t.HasSecret,
 		Template: t.Template, IncludeBody: t.IncludeBody, Paused: t.Paused, QuietStart: t.QuietStart, QuietEnd: t.QuietEnd,
 		DigestAt: t.DigestAt, RatePerMin: t.RatePerMin, PayloadPubKey: t.PayloadPubKey,
+		PayloadKeyWarning: t.PayloadKeyWarning(),
 	}
 }
 
