@@ -13,7 +13,7 @@ import (
 )
 
 // Version is the release stamped into the UI and the User-Agent.
-const Version = "0.4.1"
+const Version = "0.5.0"
 
 // Config holds boot configuration.
 type Config struct {
