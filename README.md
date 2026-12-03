@@ -105,7 +105,7 @@ Push mode is optional. Google POSTs to `/hooks/pubsub` with an OIDC JWT. ghook c
 
 **Account.** One Gmail mailbox with a `users.watch` on the topic. ghook stores the history id per mailbox and renews the watch before it expires (about 7 days).
 
-**Target.** A named webhook: a public `https://` URL and a secret. Auth is Bearer (default), a named header, or HMAC (`X-Ghook-Signature`). Every POST also sends `X-Ghook-Delivery`. On the target form, paste `URL KEY` (one space) and use **Fill fields** for a Grok Bot webhook. A target may also supply an `age1…` public key; ghook then encrypts the outbound body so only the holder of the matching secret can read it.
+**Target.** A named webhook: a public `https://` URL and a secret. Auth is Bearer (default), a named header, or HMAC (`X-Ghook-Signature`). Every POST also sends `X-Ghook-Delivery`. On the target form, paste `URL KEY` (one space) and use **Fill fields** for a Grok Bot webhook. A target may also supply an age public key; ghook then encrypts the outbound body so only the holder of the matching secret can read it. Use a post-quantum key (`age1pq1…`, from `age-keygen`). A legacy `age1…` key still works, and the target page and the API (`payload_pubkey_warning`) flag it.
 
 **Route.** An ordered rule that matches mail and posts to one target. The first match wins unless the route says **continue**. A fallback runs only when nothing else matched, and its filter still applies. Turn on **Testing mode** in settings to show the simulator, then try a rule against recent mail before you rely on it. Sender lists are kept sorted: domains, then `*.` domains, then full addresses. On **routes**, click a value to edit it in place. Forms open with only the essentials; the rest is under **More options**, which opens by itself when a route or target already uses one of those fields.
 
@@ -198,7 +198,7 @@ curl -H "Authorization: Bearer $KEY" -X PATCH https://ghook.example.com/api/v1/s
 curl -H "Authorization: Bearer $KEY" "https://ghook.example.com/api/v1/export?format=json"
 ```
 
-Answers are `{"ok":true,"data":...}` or `{"ok":false,"error":"...","field":"..."}` with a matching status. `PATCH` and `PUT` change only the fields you send. A target secret is write only. Each key gets 300 requests a minute. Every write through a key is in the audit log. `GET /api/v1` lists every endpoint.
+Answers are `{"ok":true,"data":...}` or `{"ok":false,"error":"...","field":"..."}` with a matching status. `PATCH` and `PUT` change only the fields you send. A target secret is write only. A target with a legacy age key returns `payload_pubkey_warning`. Each key gets 300 requests a minute. Every write through a key is in the audit log. `GET /api/v1` lists every endpoint.
 
 | Resource | Endpoints |
 | --- | --- |
@@ -225,7 +225,7 @@ What the operator of an instance can and cannot see:
 - Delivery logs store metadata (message id, route, target, status, timing). Message bodies and snippets are not written unless you turn body retention on, and even then they are encrypted and purged after the retention window.
 - Google tokens, target secrets, any stored payloads, and route match fields are encrypted at rest with a per-user data key (DEK). That DEK is itself wrapped by the instance key (`SECRETS_KEY`, or `/data/secrets.key` if you leave `SECRETS_KEY` empty).
 - An operator who has both the database and the instance key can decrypt those fields. A copy of the database file without the instance key cannot.
-- If a target has an `age1…` public key, the webhook body is encrypted so that only the receiver can read it. ghook still sees the plaintext in memory before it encrypts the POST.
+- If a target has an age public key, the webhook body is encrypted so that only the receiver can read it. ghook still sees the plaintext in memory before it encrypts the POST. `age1pq1…` keys use a hybrid ML-KEM-768 and X25519 exchange. A legacy `age1…` key is X25519 only, so a recorded body could be read once quantum computers break it. Replace it with a post-quantum key.
 - Logs redact email addresses and never print secrets. Metrics never include emails.
 - A `SECRETS_KEY` passphrase is stretched with scrypt and a random salt stored in `/data/secrets.salt`. A database from before that file is re-keyed on first start; keep `secrets.salt` with your backups. Sealed export files carry their own salt; older files still import.
 - Sign-out is stored, so a copied session cookie stays dead after a restart.

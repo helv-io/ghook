@@ -35,8 +35,9 @@
 <input id="rate_per_minute" type="number" name="rate_per_minute" min="0" max="6000" value="{{.Target.RatePerMin}}">
 <p class="muted">0 means no limit.</p></div>
 <div class="field"><label for="payload_pubkey">Encrypt to (age key)</label>
-<input id="payload_pubkey" name="payload_pubkey" value="{{.Target.PayloadPubKey}}" placeholder="age1..." spellcheck="false" autocomplete="off">
-<p class="muted">An <code>age1</code> public key. Only its holder can read the body.</p></div>
+<input id="payload_pubkey" name="payload_pubkey" value="{{.Target.PayloadPubKey}}" placeholder="age1pq1..." spellcheck="false" autocomplete="off">
+<p class="muted">An <code>age1pq1</code> public key. Only its holder can read the body.</p>
+{{with .Target.PayloadKeyWarning}}<p class="warn" role="status">{{.}}</p>{{end}}</div>
 <div class="field"><label for="template">Custom payload</label>
 <textarea id="template" name="template" class="wide" rows="6" placeholder="Empty sends the default JSON.">{{.Target.Template}}</textarea>
 <p class="muted">Go template. Fields: Source, Route, Account, MessageID, ThreadID, From, To, Cc, Subject, Date, Labels, Category, Snippet, GmailURL, DeliveryID, Body, BodyText.</p></div>
