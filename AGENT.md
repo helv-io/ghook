@@ -185,13 +185,22 @@ Envelope encryption at rest:
 - `ghook keys rotate [--user EMAIL|ID|--all]` mints a new DEK and re-seals. `ghook keys rotate-kek` re-wraps every DEK and swaps the key file (file-backed KEK only; `SECRETS_KEY` must be unset). The previous file is kept as `secrets.key.bak`. Neither command prints key material.
 - Deleting an account destroys the wrapped DEK first in the same transaction (crypto-shred), then deletes the rows.
 
-Optional per-target payload encryption: a target may supply an `age1…` X25519 public key. ghook encrypts the outbound body (`Content-Type: application/age`, `X-Ghook-Encrypted: age`). The HMAC is over the bytes actually sent. Only the holder of the matching secret can read that body.
+Optional per-target payload encryption: a target may supply an age public key: post-quantum `age1pq1…` (hybrid ML-KEM-768) or legacy `age1…` (X25519). Legacy keys keep working and are flagged in the edit page and as `payload_pubkey_warning` in the API. ghook encrypts the outbound body (`Content-Type: application/age`, `X-Ghook-Encrypted: age`). The HMAC is over the bytes actually sent. Only the holder of the matching secret can read that body.
 
 Logs and metrics never include secrets. Email addresses in logs are redacted (`ada@example.com` → `a***@example.com`). `/metrics` is aggregate only and includes no emails.
 
 A stolen database file without the KEK cannot open tokens, secrets, or sealed payloads. An operator who has both the database and the KEK can. Document that plainly.
 
 Tests must cover an encryption round-trip, DEK rotation, crypto-shred, a v1→v2 migration, and a grep of the SQLite file for plaintext secrets.
+
+## Post-quantum posture
+
+- Inbound TLS ends at the reverse proxy, which must offer X25519MLKEM768. ghook speaks plain HTTP behind it.
+- Outbound TLS is Go `crypto/tls`. Go 1.24 and later offer X25519MLKEM768 by default. Never set `CurvePreferences`, `GODEBUG` TLS flags or a custom `tls.Config` curve list. The image is static on distroless, so there is no OpenSSL.
+- Payload encryption is the only record-now-decrypt-later surface: age recipients. New code accepts `age1pq1` and `age1`. Never add a new X25519-only path.
+- Stored data is AES-256-GCM with HMAC-SHA256 and scrypt. Tokens and API keys are random values stored as SHA-256. These stay.
+- ghook issues no JWTs and signs nothing but HMAC. It verifies Google's RS256 Pub/Sub token. Signatures wait on ML-DSA support in Google's tokens and in the Go libraries.
+- Keep the Dockerfile `GO_VERSION` on a current Go patch.
 
 ## Release
 
